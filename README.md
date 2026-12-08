@@ -1,36 +1,24 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# buck·me – wspólny budżet
 
-## Getting Started
+Aplikacja Next.js do wspólnego planowania pieniędzy we dwoje.
 
-First, run the development server:
+## Co jest w środku
+
+- **Pulpit** – dochody obu osób i suma, pasek „gdzie idą pieniądze”, ile każdy dokłada do wspólnego (proporcjonalnie do dochodu) i ile zostaje mu na swoje, checklista płatności, najbliższe okazje, cele, najważniejsze porady.
+- **Wydatki** – własne sekcje (kategorie) z kafelkami kosztów. Każdy kafelek ma kwotę, częstotliwość (miesięczny / kwartalny / półroczny / roczny), dzień płatności i właściciela (wspólny albo własny wydatek jednej osoby). Kliknięcie kafelka = opłacone w wybranym miesiącu.
+- **Okazje** – urodziny, święta (Wielkanoc liczona automatycznie), rocznice, jednorazowe wydarzenia. Każda okazja ma budżet, a aplikacja liczy, ile odłożyć w każdym miesiącu **pod konkretną datę** – im bliżej, tym więcej. Wykres planu na 12 miesięcy.
+- **Cele** – mieszkanie, wakacje, poduszka itd. Gotówka + inwestycje przypisane do celu, termin, wymagana wpłata vs. planowana, przewidywana data osiągnięcia.
+- **Kalendarz** – siatka miesiąca + checklista. Zaznaczenie w checkliście zaznacza kafelek i odwrotnie.
+- **Porady** – propozycje zmian liczone z Waszych liczb (deficyt, zaległe płatności, 50/30/20, poduszka, koszty nieregularne, skoki na okazje, cele zagrożone terminem, podział wolnych środków, subskrypcje), plan stałych przelewów po wypłacie.
+- **Ustawienia** – imiona i kolory osób, eksport / import JSON, dane przykładowe, start od zera.
+
+Dane zapisują się w `localStorage` przeglądarki.
+
+## Uruchomienie
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Struktura: `src/lib` (typy, obliczenia, porady, store), `src/components` (zakładki), `src/app/page.tsx` (nawigacja).

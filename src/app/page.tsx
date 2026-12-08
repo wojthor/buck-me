@@ -1,103 +1,121 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { CalendarDays, ChevronLeft, ChevronRight, Gift, LayoutDashboard, Lightbulb, Settings as Cog, Target, Wallet } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CalendarView } from "@/components/CalendarView";
+import { Expenses } from "@/components/Expenses";
+import { Goals } from "@/components/Goals";
+import { Occasions } from "@/components/Occasions";
+import { Overview } from "@/components/Overview";
+import { Settings } from "@/components/Settings";
+import { Tips } from "@/components/Tips";
+import { MONTHS, todayDate } from "@/lib/calc";
+import { StoreProvider, useStore } from "@/lib/store";
+
+const TABS = [
+  { id: "pulpit", label: "Pulpit", icon: LayoutDashboard },
+  { id: "wydatki", label: "Wydatki", icon: Wallet },
+  { id: "okazje", label: "Okazje", icon: Gift },
+  { id: "cele", label: "Cele", icon: Target },
+  { id: "kalendarz", label: "Kalendarz", icon: CalendarDays },
+  { id: "porady", label: "Porady", icon: Lightbulb },
+  { id: "ustawienia", label: "Ustawienia", icon: Cog },
+];
+
+function App() {
+  const { ready, view, setView } = useStore();
+  const [tab, setTab] = useState("pulpit");
+
+  useEffect(() => {
+    const fromHash = () => {
+      const h = location.hash.slice(1);
+      if (TABS.some((t) => t.id === h)) setTab(h);
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, []);
+
+  const go = (id: string) => {
+    setTab(id);
+    history.replaceState(null, "", `#${id}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const shift = (n: number) => {
+    const d = new Date(view.y, view.m + n, 1);
+    setView({ y: d.getFullYear(), m: d.getMonth() });
+  };
+  const t = todayDate();
+  const isNow = view.y === t.getFullYear() && view.m === t.getMonth();
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
-
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+    <div className="mx-auto min-h-screen max-w-7xl px-4 pb-28 sm:px-6 md:pb-12">
+      <header className="flex flex-wrap items-center justify-between gap-3 py-5">
+        <div className="flex items-baseline gap-2">
+          <span className="font-display text-3xl font-extrabold tracking-tight">
+            buck<span className="text-moss">·</span>me
+          </span>
+          <span className="hidden text-sm text-muted sm:inline">wspólny budżet</span>
         </div>
+        <div className="flex items-center gap-1 rounded-full border border-line bg-card p-1">
+          <button onClick={() => shift(-1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Poprzedni miesiąc">
+            <ChevronLeft size={16} />
+          </button>
+          <button onClick={() => setView({ y: t.getFullYear(), m: t.getMonth() })} className="min-w-36 px-2 text-center text-sm font-medium capitalize">
+            {MONTHS[view.m]} {view.y}
+            {!isNow && <span className="ml-1 text-[10px] text-moss">↺</span>}
+          </button>
+          <button onClick={() => shift(1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Następny miesiąc">
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      </header>
+
+      <nav className="sticky top-0 z-30 -mx-4 mb-5 hidden border-b border-line bg-paper/90 px-4 backdrop-blur md:block sm:-mx-6 sm:px-6">
+        <div className="flex gap-1">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => go(id)}
+              className={`relative flex items-center gap-1.5 px-3 py-3 text-sm font-medium transition ${tab === id ? "text-ink" : "text-muted hover:text-ink"}`}
+            >
+              <Icon size={16} />
+              {label}
+              {tab === id && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-moss" />}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <main className={ready ? "" : "opacity-0"}>
+        {tab === "pulpit" && <Overview go={go} />}
+        {tab === "wydatki" && <Expenses />}
+        {tab === "okazje" && <Occasions />}
+        {tab === "cele" && <Goals />}
+        {tab === "kalendarz" && <CalendarView />}
+        {tab === "porady" && <Tips />}
+        {tab === "ustawienia" && <Settings />}
       </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+      {/* dolny pasek na telefonie */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 backdrop-blur md:hidden">
+        <div className="grid grid-cols-7">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button key={id} onClick={() => go(id)} className={`flex flex-col items-center gap-0.5 py-2 text-[10px] ${tab === id ? "text-moss" : "text-muted"}`}>
+              <Icon size={19} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
     </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <StoreProvider>
+      <App />
+    </StoreProvider>
   );
 }
