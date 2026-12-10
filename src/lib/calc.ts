@@ -5,6 +5,8 @@ import type {
   ID,
   Investment,
   Occasion,
+  Owner,
+  Payer,
   State,
 } from "./types";
 
@@ -29,6 +31,9 @@ const pln = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN",
 const pln2 = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN", maximumFractionDigits: 2 });
 export const zl = (n: number) => pln.format(Math.round(n));
 export const zl2 = (n: number) => pln2.format(n);
+const numFmt = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 0 });
+/** Kwota bez „zł” – w dymkach i skrótach i tak wiadomo, że to złote. */
+export const num = (n: number) => numFmt.format(Math.round(n || 0));
 
 export const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -276,3 +281,154 @@ export function monthEntries(s: State, y: number, m: number): Entry[] {
 }
 
 export const isPaid = (s: State, mk: string, key: string) => !!s.payments[mk]?.includes(key);
+
+export const payerOf = (s: State, mk: string, key: string): Payer | null => {
+  if (!isPaid(s, mk, key)) return null;
+  return s.paidBy?.[mk]?.[key] ?? "shared";
+};
+
+export const personCount = (s: State) => Math.max(1, s.persons.length);
+
+export const isEmergencyGoal = (name: string) => /podusz|awaryj|rezerw|bezpiecz/i.test(name);
+
+/** Czy wydatek widać na danym profilu. Wspólne zostają, cudze własne znikają. */
+export function costApplies(c: CostItem, profile: Owner) {
+  if (profile === "shared") return true;
+  return c.ownerId === "shared" || c.ownerId === profile;
+}
+
+/**
+ * Kwota kosztu na danym profilu.
+ * Wspólny profil widzi cały rachunek. Pojedynczy — połowę, chyba że zapisano,
+ * ile ta osoba naprawdę zapłaciła.
+ */
+export function costViewAmount(c: Pick<CostItem, "id" | "amount" | "ownerId">, profile: Owner, s: State, mk?: string) {
+  if (profile === "shared") return c.amount;
+  if (c.ownerId !== "shared") return c.ownerId === profile ? c.amount : 0;
+  const split = c.id && mk ? s.splits?.[mk]?.[c.id] : undefined;
+  if (split && typeof split[profile] === "number") return split[profile];
+  return c.amount / personCount(s);
+}
+
+export function entryViewAmount(e: { amount: number; ownerId: string; kind: string; refId?: string }, profile: Owner, s: State, mk?: string) {
+  if (e.kind === "cost" && e.refId) {
+    const c = s.costs.find((x) => x.id === e.refId);
+    if (c) return costViewAmount(c, profile, s, mk);
+  }
+  if (profile === "shared") return e.amount;
+  if (e.ownerId === "shared" || e.kind === "occasion") return e.amount / personCount(s);
+  return e.amount;
+}
+
+/** Część wspólnej skarbonki widoczna na profilu. Bez zapisu wpłat — po równo. */
+export function potShare(total: number, paid: Record<string, number> | undefined, profile: Owner, s: State) {
+  if (profile === "shared") return total;
+  const n = personCount(s);
+  if (paid && Object.values(paid).some((v) => v > 0)) return paid[profile] ?? 0;
+  return total / n;
+}
+
+/** Wydatki niezbędne w konkretnym miesiącu (pełne rachunki, nie średnia). */
+export function monthEssentials(s: State, y: number, m: number) {
+  let sum = 0;
+  for (const c of s.costs) {
+    if (c.pooled) continue;
+    const cat = s.categories.find((x) => x.id === c.categoryId);
+    if (cat?.kind === "wants") continue;
+    if (!isDue(c, y, m)) continue;
+    sum += c.amount;
+  }
+  return sum;
+}
+
+/**
+ * Poduszka ma pokrywać najbliższe miesiące życia, także te droższe.
+ * Jeśli za kilka miesięcy koszty wzrosną, wyliczona wpłata jest taka,
+ * żeby do tego czasu poduszka już to udźwignęła.
+ */
+export function cushionPlan(s: State, today: Date, horizon = 6) {
+  const series = Array.from({ length: horizon * 2 }, (_, i) => {
+    const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
+    return monthEssentials(s, d.getFullYear(), d.getMonth());
+  });
+  const windowSum = (start: number) => series.slice(start, start + horizon).reduce((a, b) => a + b, 0);
+  const goal = s.goals.find((g) => isEmergencyGoal(g.name));
+  const have = goal ? goalStatus(goal, s.investments, today).have : 0;
+  // Cel = najdroższe zbliżające się 6 miesięcy, nie tylko bieżące.
+  // Wpłatę rozkładamy równo, żeby poduszka nadążyła zanim życie podrożeje.
+  let adequate = windowSum(0);
+  let tightIn = 0;
+  for (let start = 1; start <= horizon; start++) {
+    const w = windowSum(start);
+    if (w > adequate + 1) {
+      adequate = w;
+      tightIn = start;
+    }
+  }
+  const monthly = Math.max(0, adequate - have) / horizon;
+  const upcoming = series.slice(0, horizon).map((amount, i) => {
+    const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
+    return { label: MONTHS_SHORT[d.getMonth()], amount };
+  });
+  return { adequate, have, monthly, tightIn, upcoming, goal };
+}
+
+/** Te same liczby co `summary`, ale z perspektywy jednej osoby (wspólne na głowę). */
+export function viewedSummary(s: State, today: Date, profile: Owner = "shared", mk?: string) {
+  const full = summary(s, today);
+  if (profile === "shared") return full;
+  const key = mk ?? monthKey(today.getFullYear(), today.getMonth());
+  const income = full.incomeBy[profile] ?? 0;
+  let needs = 0;
+  let wants = 0;
+  let costs = 0;
+  let sharedCosts = 0;
+  let own = 0;
+  for (const c of s.costs) {
+    if (!costApplies(c, profile)) continue;
+    const shown = costViewAmount(c, profile, s, key);
+    const share = c.amount > 0 ? monthlyEq(c) * (shown / c.amount) : 0;
+    costs += share;
+    if (c.ownerId === "shared") sharedCosts += share;
+    else own += share;
+    const cat = s.categories.find((x) => x.id === c.categoryId);
+    if (cat?.kind === "wants") wants += share;
+    else needs += share;
+  }
+  const n = personCount(s);
+  const occasionsMonth = full.occasionsMonth / n;
+  const goalsMonthly = full.goalsMonthly / n;
+  const outflow = costs + occasionsMonth + goalsMonthly;
+  return {
+    ...full,
+    incomeTotal: income,
+    sharedCosts,
+    costs,
+    needs,
+    wants,
+    occasionsMonth,
+    goalsMonthly,
+    outflow,
+    free: income - outflow,
+    ownCosts: { ...full.ownCosts, [profile]: own },
+  };
+}
+
+/** Zostaje z poprzedniego miesiąca: dochód minus opłacone rachunki, okazje i wpłaty na cele. */
+export function monthLeftover(s: State, today: Date, profile: Owner = "shared") {
+  const prev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const y = prev.getFullYear();
+  const m = prev.getMonth();
+  const mk = monthKey(y, m);
+  const full = summary(s, today);
+  const entries = monthEntries(s, y, m).filter((e) => e.kind === "cost");
+  const paidEntries = entries.filter((e) => isPaid(s, mk, e.key));
+  const spent = (paidEntries.length ? paidEntries : entries).reduce((a, e) => a + e.amount, 0);
+  const occ = s.occasions.reduce((a, o) => a + (o.savedMonth?.key === mk ? o.savedMonth.amount : 0), 0);
+  const goals = s.goals.reduce((a, g) => a + g.monthly, 0);
+  const n = personCount(s);
+  const income = profile === "shared" ? full.incomeTotal : (full.incomeBy[profile] ?? 0);
+  const scale = profile === "shared" ? 1 : 1 / n;
+  const left = income - (spent + occ + goals) * scale;
+  return { left, label: MONTHS[m], spent: spent * scale, occ: occ * scale, goals: goals * scale };
+}

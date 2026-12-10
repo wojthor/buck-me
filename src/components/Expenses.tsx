@@ -1,16 +1,16 @@
 "use client";
 
-import { Check, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
-import { FREQ, MONTHS, isDue, isPaid, monthlyEq, nextDueMonth, uid, zl } from "@/lib/calc";
+import { Pencil, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { FREQ, MONTHS, costApplies, costViewAmount, num, payerOf, uid } from "@/lib/calc";
 import { CAT_COLORS } from "@/lib/seed";
 import { useStore } from "@/lib/store";
-import type { Category, CostItem } from "@/lib/types";
-import { Bar, Btn, Chip, EditModal, type FieldDef } from "./ui";
+import type { Category, CostItem, Payer, Section } from "@/lib/types";
+import { Bar, Btn, EditModal, PayerPicker, type FieldDef } from "./ui";
 
 const monthOpts = MONTHS.map((m, i) => ({ value: String(i + 1), label: m }));
 
-export function useCostFields(): FieldDef[] {
+function useCostFields(): FieldDef[] {
   const { state } = useStore();
   return [
     { key: "emoji", label: "Ikonka", type: "text", half: true, placeholder: "🔑" },
@@ -32,10 +32,10 @@ export function useCostFields(): FieldDef[] {
       showIf: (v) => v.frequency !== "monthly",
       hint: "dla kwartalnych / półrocznych: pierwszy miesiąc cyklu",
     },
-    { key: "dueDay", label: "Dzień płatności", type: "number", half: true, placeholder: "np. 10", hint: "puste = w ciągu miesiąca" },
+    { key: "dueDay", label: "Dzień płatności", type: "number", half: true, placeholder: "np. 10" },
     {
       key: "categoryId",
-      label: "Kategoria",
+      label: "Kolumna",
       type: "select",
       half: true,
       options: state.categories.map((c) => ({ value: c.id, label: `${c.emoji} ${c.name}` })),
@@ -45,196 +45,187 @@ export function useCostFields(): FieldDef[] {
       label: "Czyj wydatek",
       type: "select",
       half: true,
-      options: [{ value: "shared", label: "Wspólny" }, ...state.persons.map((p) => ({ value: p.id, label: `Własny: ${p.name}` }))],
+      options: [{ value: "shared", label: "Wspólny" }, ...state.persons.map((p) => ({ value: p.id, label: `${p.emoji} ${p.name}` }))],
     },
   ];
 }
 
-const catFields: FieldDef[] = [
-  { key: "emoji", label: "Ikonka", type: "text", half: true },
-  { key: "name", label: "Nazwa sekcji", type: "text", half: true, placeholder: "np. Mieszkanie, Roczne…" },
-  {
-    key: "kind",
-    label: "Rodzaj (do zasady 50/30/20)",
-    type: "select",
-    options: [
-      { value: "needs", label: "Potrzeby – rzeczy konieczne" },
-      { value: "wants", label: "Przyjemności – da się ograniczyć" },
-    ],
-  },
-  { key: "color", label: "Kolor", type: "color", options: CAT_COLORS.map((c) => ({ value: c, label: c })) },
-];
-
 export function Expenses() {
-  const { state, update, view, viewKey, togglePaid } = useStore();
-  const [filter, setFilter] = useState<string>("all");
+  const { state, update, viewKey, setPaid, setSplit, profile } = useStore();
   const [editCost, setEditCost] = useState<Partial<CostItem> | null>(null);
   const [editCat, setEditCat] = useState<Partial<Category> | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const costFields = useCostFields();
+  const n = Math.max(1, state.persons.length);
 
-  const visible = (c: CostItem) => filter === "all" || c.ownerId === filter;
-  const ownerName = (id: string) => state.persons.find((p) => p.id === id);
+  const visible = (c: CostItem) => costApplies(c, profile);
+  const inPool = (c: CostItem) => visible(c) && (c.pooled || !state.categories.some((cat) => cat.id === c.categoryId));
+
+  const moveTo = (id: string, categoryId: string | null) =>
+    update((d) => {
+      const c = d.costs.find((x) => x.id === id);
+      if (!c) return;
+      if (!categoryId) {
+        c.pooled = true;
+        return;
+      }
+      c.pooled = false;
+      c.categoryId = categoryId;
+    });
+
+  const onDrop = (e: React.DragEvent, categoryId: string | null) => {
+    e.preventDefault();
+    const id = e.dataTransfer.getData("text/plain");
+    if (id) moveTo(id, categoryId);
+    setOver(null);
+  };
+
+  const paidByPerson = (id: string) =>
+    state.costs.filter(visible).reduce((a, c) => {
+      const payer = payerOf(state, viewKey, c.id);
+      if (!payer) return a;
+      const split = state.splits[viewKey]?.[c.id];
+      if (split) return a + (split[id] ?? 0);
+      if (payer === id) return a + c.amount;
+      if (payer === "shared") return a + c.amount / n;
+      return a;
+    }, 0);
+
+  const bubble = (c: CostItem) => (
+    <CostBubble
+      key={c.id}
+      c={c}
+      amount={costViewAmount(c, profile, state, viewKey)}
+      payer={payerOf(state, viewKey, c.id)}
+      split={state.splits[viewKey]?.[c.id]}
+      open={openId === c.id}
+      persons={state.persons}
+      onOpen={() => {
+        if (!payerOf(state, viewKey, c.id)) setPaid(c.id, "shared");
+        setOpenId(openId === c.id ? null : c.id);
+      }}
+      onPayer={(p) => setPaid(c.id, p)}
+      onSplit={(by) => setSplit(c.id, by)}
+      onEdit={() => setEditCost(c)}
+    />
+  );
+
+  const columns = (section: Section) => state.categories.filter((c) => c.section === section);
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {[{ id: "all", name: "Wszystko" }, { id: "shared", name: "Wspólne" }, ...state.persons.map((p) => ({ id: p.id, name: `Własne: ${p.name}` }))].map(
-            (f) => (
-              <button
-                key={f.id}
-                onClick={() => setFilter(f.id)}
-                className={`rounded-full px-3 py-1.5 text-sm transition ${filter === f.id ? "bg-ink text-paper" : "bg-card border border-line hover:bg-line/60"}`}
-              >
-                {f.name}
-              </button>
-            ),
-          )}
-        </div>
-        <Btn variant="primary" onClick={() => setEditCat({ emoji: "📦", name: "", kind: "needs", color: CAT_COLORS[state.categories.length % CAT_COLORS.length] })}>
-          <Plus size={16} /> Nowa sekcja
-        </Btn>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-muted">Opłacone w tym miesiącu</span>
+        <span className="inline-flex items-center gap-1 rounded-full bg-moss/10 px-2 py-1 font-medium text-moss">
+          {state.persons.map((p) => p.emoji).join("")} {num(state.costs.filter(visible).reduce((a, c) => a + (payerOf(state, viewKey, c.id) === "shared" ? costViewAmount(c, profile, state, viewKey) : 0), 0))}
+        </span>
+        {state.persons.map((p) => (
+          <span key={p.id} className="inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium" style={{ background: `${p.color}18`, color: p.color }}>
+            {p.emoji} {num(profile === "shared" || profile === p.id ? paidByPerson(p.id) : 0)}
+          </span>
+        ))}
       </div>
 
-      <p className="text-sm text-muted">
-        Kliknij kafelek, żeby oznaczyć go jako opłacony w miesiącu <b className="text-ink">{MONTHS[view.m]} {view.y}</b> – checklista w kalendarzu zaznaczy się sama (i odwrotnie).
-      </p>
+      <Pool
+        items={state.costs.filter(inPool)}
+        over={over === "pool"}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver("pool");
+        }}
+        onDrop={(e) => onDrop(e, null)}
+        onLeave={() => setOver(null)}
+        onAdd={() => setEditCost({ emoji: "💸", name: "", frequency: "monthly", ownerId: profile === "shared" ? "shared" : profile, pooled: true, categoryId: "" })}
+        renderBubble={bubble}
+      />
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        {state.categories.map((cat) => {
-          const items = state.costs.filter((c) => c.categoryId === cat.id && visible(c));
-          const monthly = items.reduce((a, c) => a + monthlyEq(c), 0);
-          const due = items.filter((c) => isDue(c, view.y, view.m));
-          const dueSum = due.reduce((a, c) => a + c.amount, 0);
-          const paidSum = due.filter((c) => isPaid(state, viewKey, c.id)).reduce((a, c) => a + c.amount, 0);
-          return (
-            <section key={cat.id} className="rounded-2xl border border-line bg-card p-4">
-              <header className="mb-3 flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="grid size-10 place-items-center rounded-xl text-xl" style={{ background: `${cat.color}1f` }}>
-                    {cat.emoji}
-                  </span>
-                  <div>
-                    <h3 className="font-display text-lg font-semibold leading-tight">{cat.name}</h3>
-                    <div className="flex gap-1.5">
-                      <Chip color={cat.kind === "needs" ? "#1f6f4a" : "#7c3aed"}>{cat.kind === "needs" ? "potrzeby" : "przyjemności"}</Chip>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-start gap-1">
-                  <div className="text-right">
-                    <div className="font-display text-xl font-semibold tabular-nums" style={{ color: cat.color }}>
-                      {zl(monthly)}
-                    </div>
-                    <div className="text-[11px] text-muted">średnio / miesiąc</div>
-                  </div>
-                  <button className="rounded-lg p-1.5 text-muted hover:bg-line" onClick={() => setEditCat(cat)} aria-label="Edytuj sekcję">
-                    <Pencil size={14} />
-                  </button>
-                </div>
-              </header>
-
-              {dueSum > 0 && (
-                <div className="mb-3">
-                  <div className="mb-1 flex justify-between text-xs text-muted">
-                    <span>Opłacone w {MONTHS[view.m]}</span>
-                    <span className="tabular-nums">
-                      {zl(paidSum)} / {zl(dueSum)}
-                    </span>
-                  </div>
-                  <Bar value={paidSum} max={dueSum} color={cat.color} />
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {items.map((c) => {
-                  const dueNow = isDue(c, view.y, view.m);
-                  const paid = dueNow && isPaid(state, viewKey, c.id);
-                  const owner = c.ownerId !== "shared" ? ownerName(c.ownerId) : null;
-                  const next = !dueNow ? nextDueMonth(c, view.y, view.m) : null;
-                  return (
-                    <div
-                      key={c.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => dueNow && togglePaid(c.id)}
-                      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && dueNow && togglePaid(c.id)}
-                      className={`group relative flex min-h-[96px] flex-col justify-between rounded-xl border p-2.5 text-left transition ${
-                        paid
-                          ? "border-transparent text-white"
-                          : dueNow
-                            ? "cursor-pointer border-line bg-paper hover:border-ink/30"
-                            : "border-dashed border-line bg-paper/50 opacity-70"
-                      } ${dueNow ? "cursor-pointer" : "cursor-default"}`}
-                      style={paid ? { background: cat.color } : undefined}
-                    >
-                      <div className="flex items-start justify-between gap-1">
-                        <span className="text-lg leading-none">{c.emoji}</span>
-                        <span className="flex items-center gap-1">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditCost(c);
-                            }}
-                            className={`rounded-md p-1 opacity-0 transition group-hover:opacity-100 focus:opacity-100 ${paid ? "hover:bg-white/20" : "hover:bg-line"}`}
-                            aria-label="Edytuj"
-                          >
-                            <Pencil size={12} />
-                          </button>
-                          {dueNow && (
-                            <span
-                              className={`grid size-5 place-items-center rounded-full border ${paid ? "animate-pop border-white bg-white" : "border-ink/25"}`}
-                            >
-                              {paid && <Check size={13} strokeWidth={3} style={{ color: cat.color }} />}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <div>
-                        <div className="truncate text-sm font-medium leading-tight">{c.name}</div>
-                        <div className="font-display text-base font-semibold tabular-nums">
-                          {zl(c.amount)}
-                          <span className={`ml-0.5 text-[11px] font-normal ${paid ? "text-white/80" : "text-muted"}`}>{FREQ[c.frequency].short}</span>
-                        </div>
-                        <div className={`mt-0.5 flex flex-wrap gap-1 text-[10px] ${paid ? "text-white/85" : "text-muted"}`}>
-                          {owner && (
-                            <span className="rounded-full px-1.5" style={{ background: paid ? "rgba(255,255,255,.2)" : `${owner.color}1f`, color: paid ? undefined : owner.color }}>
-                              {owner.name}
-                            </span>
-                          )}
-                          {dueNow ? (c.dueDay ? <span>do {c.dueDay}.</span> : null) : <span>następnie: {MONTHS[next!.getMonth()]}</span>}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-                <button
-                  onClick={() =>
-                    setEditCost({ emoji: "💸", name: "", amount: undefined, frequency: "monthly", categoryId: cat.id, ownerId: filter !== "all" ? filter : "shared" })
-                  }
-                  className="flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-ink/20 text-sm text-muted transition hover:border-ink/40 hover:text-ink"
+      {(["monthly", "yearly"] as const).map((section) => (
+        <section key={section} className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold">{section === "monthly" ? "Miesięczne" : "Roczne"}</h2>
+            <Btn
+              onClick={() =>
+                setEditCat({
+                  emoji: "📦",
+                  name: "",
+                  kind: "needs",
+                  section,
+                  color: CAT_COLORS[state.categories.length % CAT_COLORS.length],
+                })
+              }
+            >
+              <Plus size={15} /> Własna sekcja
+            </Btn>
+          </div>
+          <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))" }}>
+            {columns(section).map((cat) => {
+              const items = state.costs.filter((c) => c.categoryId === cat.id && !c.pooled && visible(c));
+              const total = items.reduce((a, c) => a + costViewAmount(c, profile, state, viewKey), 0);
+              const paid = items.filter((c) => payerOf(state, viewKey, c.id)).reduce((a, c) => a + costViewAmount(c, profile, state, viewKey), 0);
+              return (
+                <div
+                  key={cat.id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setOver(cat.id);
+                  }}
+                  onDragLeave={() => setOver((v) => (v === cat.id ? null : v))}
+                  onDrop={(e) => onDrop(e, cat.id)}
+                  className={`flex flex-col rounded-3xl border bg-card p-3 ${over === cat.id ? "border-moss" : "border-line"}`}
                 >
-                  <Plus size={18} />
-                  Dodaj kafelek
-                </button>
-              </div>
-            </section>
-          );
-        })}
-      </div>
+                  <header className="mb-2 flex items-start justify-between gap-2">
+                    <h3 className="font-display text-base font-semibold leading-tight">
+                      {cat.emoji} {cat.name}
+                    </h3>
+                    <div className="flex items-start gap-1">
+                      <div className="text-right leading-none">
+                        <div className="font-display text-2xl font-bold tabular-nums">{num(paid)}</div>
+                        <div className="mt-0.5 text-xs tabular-nums text-muted">/ {num(total)}</div>
+                      </div>
+                      <button className="rounded-lg p-1 text-muted hover:bg-line" onClick={() => setEditCat(cat)} aria-label="Edytuj sekcję">
+                        <Pencil size={13} />
+                      </button>
+                    </div>
+                  </header>
+                  <Bar value={paid} max={total} height={8} />
+                  <div className="mt-3 flex flex-wrap items-start gap-1.5">
+                    {items.map(bubble)}
+                    <button
+                      onClick={() =>
+                        setEditCost({
+                          emoji: cat.emoji,
+                          name: "",
+                          frequency: section === "yearly" ? "yearly" : "monthly",
+                          categoryId: cat.id,
+                          ownerId: profile === "shared" ? "shared" : profile,
+                          dueMonth: section === "yearly" ? new Date().getMonth() + 1 : undefined,
+                        })
+                      }
+                      className="inline-flex items-center rounded-full border border-dashed border-ink/25 px-2 py-0.5 text-xs text-muted hover:border-ink/40 hover:text-ink"
+                    >
+                      + dymek
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
 
       {editCost && (
         <EditModal
-          title={editCost.id ? "Edytuj koszt" : "Nowy kafelek kosztu"}
-          fields={costFields}
-          initial={{ ...editCost, dueMonth: editCost.dueMonth ? String(editCost.dueMonth) : "1" }}
+          title={editCost.id ? "Edytuj dymek" : "Nowy dymek"}
+          fields={costFields.filter((f) => !(editCost.pooled && f.key === "categoryId"))}
+          initial={{ ...editCost, dueMonth: editCost.dueMonth ? String(editCost.dueMonth) : "1", categoryId: editCost.categoryId || state.categories[0]?.id }}
           onClose={() => setEditCost(null)}
           onDelete={editCost.id ? () => update((d) => void (d.costs = d.costs.filter((c) => c.id !== editCost.id))) : undefined}
           onSave={(v) =>
             update((d) => {
               const item: CostItem = {
                 id: (editCost.id as string) ?? uid(),
-                categoryId: String(v.categoryId),
+                categoryId: editCost.pooled ? "" : String(v.categoryId ?? ""),
                 name: String(v.name || "Bez nazwy"),
                 emoji: String(v.emoji || "💸"),
                 amount: Number(v.amount ?? 0),
@@ -242,6 +233,7 @@ export function Expenses() {
                 dueDay: v.dueDay ? Math.min(31, Math.max(1, Number(v.dueDay))) : undefined,
                 dueMonth: v.frequency !== "monthly" ? Number(v.dueMonth ?? 1) : undefined,
                 ownerId: String(v.ownerId),
+                pooled: !!editCost.pooled,
               };
               const i = d.costs.findIndex((c) => c.id === item.id);
               if (i >= 0) d.costs[i] = item;
@@ -252,8 +244,30 @@ export function Expenses() {
       )}
       {editCat && (
         <EditModal
-          title={editCat.id ? "Edytuj sekcję" : "Nowa sekcja kosztów"}
-          fields={catFields}
+          title={editCat.id ? "Edytuj sekcję" : "Nowa sekcja"}
+          fields={[
+            { key: "emoji", label: "Ikonka", type: "text", half: true },
+            { key: "name", label: "Nazwa", type: "text", half: true },
+            {
+              key: "section",
+              label: "Gdzie",
+              type: "select",
+              options: [
+                { value: "monthly", label: "Miesięczne" },
+                { value: "yearly", label: "Roczne" },
+              ],
+            },
+            {
+              key: "kind",
+              label: "Rodzaj",
+              type: "select",
+              options: [
+                { value: "needs", label: "Potrzeba" },
+                { value: "wants", label: "Przyjemność" },
+              ],
+            },
+            { key: "color", label: "Kolor", type: "color", options: CAT_COLORS.map((c) => ({ value: c, label: c })) },
+          ]}
           initial={editCat}
           onClose={() => setEditCat(null)}
           onDelete={
@@ -261,7 +275,9 @@ export function Expenses() {
               ? () =>
                   update((d) => {
                     d.categories = d.categories.filter((c) => c.id !== editCat.id);
-                    d.costs = d.costs.filter((c) => c.categoryId !== editCat.id);
+                    d.costs.forEach((c) => {
+                      if (c.categoryId === editCat.id) c.pooled = true;
+                    });
                   })
               : undefined
           }
@@ -272,7 +288,8 @@ export function Expenses() {
                 name: String(v.name || "Nowa sekcja"),
                 emoji: String(v.emoji || "📦"),
                 color: String(v.color),
-                kind: v.kind as Category["kind"],
+                kind: (v.kind as Category["kind"]) || "needs",
+                section: (v.section as Section) || editCat.section || "monthly",
               };
               const i = d.categories.findIndex((c) => c.id === cat.id);
               if (i >= 0) d.categories[i] = cat;
@@ -280,6 +297,136 @@ export function Expenses() {
             })
           }
         />
+      )}
+    </div>
+  );
+}
+
+function Pool({
+  items,
+  over,
+  onDragOver,
+  onDrop,
+  onLeave,
+  onAdd,
+  renderBubble,
+}: {
+  items: CostItem[];
+  over: boolean;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: (e: React.DragEvent) => void;
+  onLeave: () => void;
+  onAdd: () => void;
+  renderBubble: (c: CostItem) => React.ReactNode;
+}) {
+  return (
+    <div onDragOver={onDragOver} onDrop={onDrop} onDragLeave={onLeave} className={`rounded-3xl border border-dashed p-3 ${over ? "border-moss bg-moss/5" : "border-ink/15"}`}>
+      <h2 className="mb-2 font-display text-base font-semibold">Pole dymków</h2>
+      <div className="flex flex-wrap items-start gap-1.5">
+        {items.map(renderBubble)}
+        <button type="button" onClick={onAdd} title="Własny koszt" className="inline-flex items-center rounded-full border border-dashed border-ink/30 px-2.5 py-0.5 text-sm text-muted hover:border-ink/50 hover:text-ink">
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CostBubble({
+  c,
+  amount,
+  payer,
+  split,
+  open,
+  persons,
+  onOpen,
+  onPayer,
+  onSplit,
+  onEdit,
+}: {
+  c: CostItem;
+  amount: number;
+  payer: Payer | null;
+  split?: Record<string, number>;
+  open: boolean;
+  persons: { id: string; name: string; emoji: string; color: string }[];
+  onOpen: () => void;
+  onPayer: (p: Payer | null) => void;
+  onSplit: (by: Record<string, number>) => void;
+  onEdit: () => void;
+}) {
+  const paid = payer !== null;
+  const fallback = c.ownerId === "shared" ? c.amount / Math.max(1, persons.length) : 0;
+  const valueOf = (id: string) => (split && typeof split[id] === "number" ? split[id] : c.ownerId === id ? c.amount : c.ownerId === "shared" ? fallback : 0);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setDraft({});
+  }, [payer]);
+  const shown = (id: string) => (draft[c.id + id] !== undefined ? draft[c.id + id] : String(valueOf(id)));
+  const commit = (id: string, text: string) => {
+    setDraft((prev) => ({ ...prev, [c.id + id]: text }));
+    const next = Number(text.replace(",", "."));
+    if (text.trim() !== "" && !Number.isFinite(next)) return;
+    const by: Record<string, number> = {};
+    for (const person of persons) {
+      const raw = person.id === id ? text : shown(person.id);
+      const n = Number(String(raw).replace(",", "."));
+      by[person.id] = Number.isFinite(n) ? n : 0;
+    }
+    onSplit(by);
+  };
+  return (
+    <div className="inline-flex max-w-full flex-col">
+      <div
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/plain", c.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpen();
+          }
+        }}
+        className={`group inline-flex cursor-grab items-center gap-1 rounded-full border px-2 py-0.5 text-xs active:cursor-grabbing ${paid ? "border-transparent text-white" : "border-ink/15 bg-paper"}`}
+        style={paid ? { background: "var(--color-moss)" } : undefined}
+      >
+        <span className="leading-none">{c.emoji}</span>
+        <span className="max-w-[7.5rem] truncate font-medium">{c.name}</span>
+        <span className="font-semibold tabular-nums">{num(amount)}</span>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit();
+          }}
+          className={`rounded-md p-0.5 opacity-0 group-hover:opacity-100 ${paid ? "hover:bg-white/20" : "hover:bg-line"}`}
+          aria-label="Edytuj"
+        >
+          <Pencil size={11} />
+        </button>
+      </div>
+      {open && (
+        <div className="mt-1 flex flex-col gap-1">
+          <PayerPicker persons={persons} value={payer} onChange={(p) => onPayer(p as Payer | null)} />
+          <div className="flex flex-nowrap items-center gap-1">
+            {persons.map((p) => (
+              <label key={p.id} className="flex items-center gap-0.5 text-[11px]" title={p.name}>
+                <span>{p.emoji}</span>
+                <input
+                  inputMode="decimal"
+                  value={shown(p.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => commit(p.id, e.target.value)}
+                  className="w-14 rounded-lg border border-line bg-paper px-1 py-0.5 text-ink outline-none"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );

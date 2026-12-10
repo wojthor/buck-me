@@ -244,6 +244,77 @@ export function Stat({ label, value, sub, accent }: { label: string; value: stri
   );
 }
 
+export function StepBar({ value, max, steps = 5 }: { value: number; max: number; steps?: number }) {
+  const n = Math.max(2, Math.min(8, Math.round(steps)));
+  const pct = max > 0 ? value / max : 0;
+  return (
+    <div className="flex gap-1">
+      {Array.from({ length: n }, (_, i) => {
+        const fill = Math.min(1, Math.max(0, pct * n - i));
+        return (
+          <div key={i} className="h-2 flex-1 overflow-hidden rounded-full bg-line">
+            <div className="h-full rounded-full bg-moss" style={{ width: `${fill * 100}%` }} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DoneMark({ done }: { done: boolean }) {
+  return (
+    <span
+      className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${done ? "border-moss bg-moss text-white" : "border-ink/25 text-transparent"}`}
+      aria-hidden
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.4">
+        <path d="M3 8.5 6.5 12 13 4" />
+      </svg>
+    </span>
+  );
+}
+
+export function PayerPicker({
+  persons,
+  value,
+  onChange,
+}: {
+  persons: { id: string; name: string; emoji: string; color: string }[];
+  joint?: string;
+  value: string | null;
+  onChange: (payer: string | null) => void;
+}) {
+  return (
+    <div className="flex flex-nowrap items-center gap-1" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        title="Wspólnie"
+        onClick={() => onChange(value === "shared" ? null : "shared")}
+        className={`inline-flex h-7 items-center gap-0.5 rounded-full px-1.5 text-sm ${value === "shared" ? "ring-2 ring-ink" : "opacity-80 hover:opacity-100"}`}
+        style={{ background: value === "shared" ? "var(--color-moss)" : "var(--color-line)" }}
+      >
+        {persons.map((p) => (
+          <span key={p.id} className="leading-none">
+            {p.emoji}
+          </span>
+        ))}
+      </button>
+      {persons.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          title={p.name}
+          onClick={() => onChange(value === p.id ? null : p.id)}
+          className={`grid size-7 shrink-0 place-items-center rounded-full text-sm ${value === p.id ? "ring-2 ring-ink" : "opacity-80 hover:opacity-100"}`}
+          style={{ background: value === p.id ? p.color : "var(--color-line)" }}
+        >
+          {p.emoji}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Chip({ children, color }: { children: React.ReactNode; color?: string }) {
   return (
     <span

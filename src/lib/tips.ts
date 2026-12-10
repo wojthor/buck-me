@@ -1,29 +1,69 @@
 import {
-  MONTHS,
   fmtDate,
   goalStatus,
+  isEmergencyGoal,
   isPaid,
   monthEntries,
   monthKey,
+  monthLeftover,
+  costViewAmount,
   monthlyEq,
   nextDueMonth,
-  summary,
+  num,
+  viewedSummary,
   zl,
+  MONTHS,
 } from "./calc";
-import type { State } from "./types";
+import type { Owner, State } from "./types";
 
-export type Tip = { id: string; level: "alert" | "warn" | "idea" | "ok"; title: string; body: string };
+export type TipTab = "pulpit" | "wydatki" | "okazje" | "cele" | "kalendarz";
 
-const EMERGENCY = /podusz|awaryj|rezerw|bezpiecz/i;
+export type Tip = {
+  id: string;
+  level: "alert" | "warn" | "idea" | "ok";
+  title: string;
+  body: string;
+  tab: TipTab;
+  /** 1 = zróbcie to najpierw */
+  priority: number;
+};
 
-export function buildTips(s: State, today: Date): Tip[] {
-  const out: Tip[] = [];
-  const sm = summary(s, today);
+export type Challenge = {
+  id: string;
+  title: string;
+  detail: string;
+  progress: number;
+  goal: number;
+  tab: TipTab;
+};
+
+const LEVEL_PRIORITY = { alert: 1, warn: 2, idea: 3, ok: 4 };
+
+function tabOf(id: string): TipTab {
+  if (id.startsWith("occ")) return "okazje";
+  if (id.startsWith("goal") || id.startsWith("cushion") || id === "loose-inv") return "cele";
+  if (id === "overdue") return "kalendarz";
+  if (id === "needs" || id === "wants" || id === "subs" || id === "irregular") return "wydatki";
+  return "pulpit";
+}
+
+export function buildTips(s: State, today: Date, profile: Owner = "shared"): Tip[] {
+  const out: Omit<Tip, "tab" | "priority">[] = [];
+  const sm = viewedSummary(s, today, profile);
   const inc = sm.incomeTotal;
+  const n = Math.max(1, s.persons.length);
+  const part = (v: number) => (profile === "shared" ? v : v / n);
+
+  const finish = (list: Omit<Tip, "tab" | "priority">[]): Tip[] => {
+    const order = { alert: 0, warn: 1, idea: 2, ok: 3 };
+    return list
+      .sort((a, b) => order[a.level] - order[b.level])
+      .map((t) => ({ ...t, tab: tabOf(t.id), priority: LEVEL_PRIORITY[t.level] }));
+  };
 
   if (inc <= 0) {
     out.push({ id: "noinc", level: "alert", title: "Wpiszcie dochody", body: "Bez dochodów nie policzę, ile Wam zostaje ani jak rozłożyć pieniądze. Dodajcie je na Pulpicie." });
-    return out;
+    return finish(out);
   }
 
   // 1. deficyt / nadwyżka
@@ -98,7 +138,7 @@ export function buildTips(s: State, today: Date): Tip[] {
 
   // 5. poduszka finansowa
   const essentials = sm.needs;
-  const cushion = s.goals.find((g) => EMERGENCY.test(g.name));
+  const cushion = s.goals.find((g) => isEmergencyGoal(g.name));
   if (!cushion) {
     out.push({
       id: "cushion",
@@ -169,20 +209,22 @@ export function buildTips(s: State, today: Date): Tip[] {
       id: "occ-soon-" + x.o.id,
       level: x.st.days <= 14 ? "alert" : "warn",
       title: `${x.o.emoji} ${x.o.name} za ${x.st.days} dni`,
-      body: `Budżet ${zl(x.o.budget)}, odłożone ${zl(x.st.saved)} – brakuje ${zl(x.st.remaining)}. Jeśli to za dużo naraz, zmniejszcie budżet prezentów albo umówcie się w rodzinie na losowanie jednej osoby.`,
+      body: `Budżet ${zl(part(x.o.budget))}, odłożone ${zl(part(x.st.saved))} – brakuje ${zl(part(x.st.remaining))}. Jeśli to za dużo naraz, zmniejszcie budżet prezentów albo umówcie się w rodzinie na losowanie jednej osoby.`,
     });
   }
 
   // 8. cele z terminem
   for (const g of s.goals) {
     const st = goalStatus(g, s.investments, today);
-    if (st.required != null && st.remaining > 0 && g.monthly + 1 < st.required) {
-      const gap = st.required - g.monthly;
+    const required = st.required != null ? part(st.required) : null;
+    const monthly = part(g.monthly);
+    if (required != null && st.remaining > 0 && monthly + 1 < required) {
+      const gap = required - monthly;
       out.push({
         id: "goal-" + g.id,
         level: "warn",
         title: `${g.emoji} ${g.name}: nie zdążycie na termin`,
-        body: `Do ${g.deadline} potrzeba ${zl(st.required)} / mies., a planujecie ${zl(g.monthly)} (brakuje ${zl(gap)}). ${
+        body: `Do ${g.deadline} potrzeba ${zl(required)} / mies., a planujecie ${zl(monthly)} (brakuje ${zl(gap)}). ${
           sm.free >= gap ? `Możecie dołożyć to z wolnych środków (${zl(sm.free)}).` : "Przesuńcie termin albo obniżcie kwotę docelową."
         }`,
       });
@@ -242,20 +284,58 @@ export function buildTips(s: State, today: Date): Tip[] {
     });
   }
 
-  // 12. wspólne vs własne
-  const ownTotal = Object.values(sm.ownCosts).reduce((a, b) => a + b, 0);
-  if (ownTotal > 0 && s.persons.length >= 2) {
+  const left = monthLeftover(s, today, profile);
+  if (left.left > inc * 0.02) {
+    const home = cushion ? `${cushion.emoji} ${cushion.name}` : "poduszkę albo najbliższy cel";
     out.push({
-      id: "split",
+      id: "leftover",
       level: "idea",
-      title: "Sprawiedliwy podział wspólnych kosztów",
-      body:
-        "Proponuję dokładać do wspólnego proporcjonalnie do dochodów: " +
-        sm.split.map((x) => `${x.person.name} ${Math.round(x.ratio * 100)}% (${zl(x.share)})`).join(", ") +
-        ". Własne wydatki każdy pokrywa sam – szczegóły w tabeli poniżej.",
+      title: `Z ${left.label} zostało ${zl(left.left)}`,
+      body: `To reszta po rachunkach i wpłatach. Najpierw dorzućcie ją do „${home}”, a drobną część (ok. ${zl(left.left * 0.2)}) zostawcie jako luz na nieprzewidziane.`,
+    });
+  } else if (left.left < -inc * 0.02) {
+    out.push({
+      id: "leftover",
+      level: "warn",
+      title: `${left.label} zjadł ${zl(-left.left)} ponad plan`,
+      body: "W tym miesiącu ściągnijcie tę różnicę z wolnych środków albo z celu o najniższym priorytecie, zanim ruszycie poduszkę.",
     });
   }
 
-  const order = { alert: 0, warn: 1, idea: 2, ok: 3 };
-  return out.sort((a, b) => order[a.level] - order[b.level]);
+  return finish(out);
+}
+
+export function buildChallenges(s: State, today: Date, profile: Owner = "shared"): Challenge[] {
+  const mk = monthKey(today.getFullYear(), today.getMonth());
+  const costs = monthEntries(s, today.getFullYear(), today.getMonth()).filter((e) => e.kind === "cost");
+  const paid = costs.filter((e) => isPaid(s, mk, e.key)).length;
+  const list: Challenge[] = [];
+  if (costs.length) {
+    const goal = Math.min(5, costs.length);
+    list.push({
+      id: "clear-five",
+      title: "Challenge: pięć odhaczeń",
+      detail: "Odhaczcie 5 płatności w tym miesiącu. Mały rytuał, a pasek na wydatkach rusza od razu.",
+      progress: Math.min(paid, goal),
+      goal,
+      tab: "kalendarz",
+    });
+  }
+  const extra = s.categories.find((c) => /dodatkow|nieprzewid/i.test(c.name));
+  if (extra) {
+    const inExtra = s.costs.filter((c) => c.categoryId === extra.id && !c.pooled);
+    const planned = inExtra.reduce((a, c) => a + costViewAmount(c, profile, s, mk), 0);
+    const spent = inExtra.filter((c) => isPaid(s, mk, c.id)).reduce((a, c) => a + costViewAmount(c, profile, s, mk), 0);
+    if (planned > 0) {
+      list.push({
+        id: "extras-cap",
+        title: "Challenge: dodatkowe w ryzach",
+        detail: `Nieprzewidziane trzymajcie w zaplanowanej puli (${num(planned)}). Zostaje ${num(Math.max(0, planned - spent))}.`,
+        progress: Math.max(0, planned - spent),
+        goal: planned,
+        tab: "wydatki",
+      });
+    }
+  }
+  return list;
 }

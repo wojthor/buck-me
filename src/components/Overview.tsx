@@ -1,272 +1,235 @@
 "use client";
 
-import { ArrowRight, Plus } from "lucide-react";
+import { CalendarDays, Gift, Plus, Target, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
-import { MONTHS, fmtDate, goalStatus, isPaid, monthEntries, summary, todayDate, uid, zl } from "@/lib/calc";
+import { goalStatus, monthEntries, num, occasionStatus, payerOf, personCount, todayDate, uid, viewedSummary } from "@/lib/calc";
 import { useStore } from "@/lib/store";
-import { buildTips } from "@/lib/tips";
-import type { Income } from "@/lib/types";
+import { buildChallenges } from "@/lib/tips";
+import type { Income, OccasionKind } from "@/lib/types";
+import { MiniMonth } from "./CalendarView";
 import { ChecklistRow } from "./Checklist";
-import { TipCard } from "./Tips";
-import { Bar, Card, EditModal, SectionTitle, Stat } from "./ui";
+import { Bar, Card, DoneMark, EditModal, SectionTitle, StepBar } from "./ui";
 
 export function Overview({ go }: { go: (tab: string) => void }) {
-  const { state, update, view, viewKey } = useStore();
+  const { state, update, view, viewKey, profile } = useStore();
   const today = todayDate();
-  const sm = useMemo(() => summary(state, today), [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sm = useMemo(() => viewedSummary(state, today, profile, viewKey), [state, profile, viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editInc, setEditInc] = useState<Partial<Income> | null>(null);
+  const me = state.persons.find((p) => p.id === profile);
 
-  const entries = monthEntries(state, view.y, view.m);
-  const total = entries.reduce((a, e) => a + e.amount, 0);
-  const paid = entries.filter((e) => isPaid(state, viewKey, e.key)).reduce((a, e) => a + e.amount, 0);
-  const unpaid = entries.filter((e) => !isPaid(state, viewKey, e.key));
-
-  const ownTotal = Object.values(sm.ownCosts).reduce((a, b) => a + b, 0);
+  const entries = monthEntries(state, view.y, view.m).filter((e) => {
+    if (profile !== "shared" && !(e.kind === "occasion" || e.ownerId === "shared" || e.ownerId === profile)) return false;
+    if (e.kind === "cost" && state.costs.find((c) => c.id === e.refId)?.pooled) return false;
+    return true;
+  });
+  const unpaid = entries.filter((e) => !payerOf(state, viewKey, e.key));
   const segments = [
-    { label: "Koszty wspólne", value: sm.sharedCosts, color: "#1f6f4a" },
-    { label: "Własne wydatki", value: ownTotal, color: "#2563eb" },
-    { label: "Okazje (ten mies.)", value: sm.occasionsMonth, color: "#c2410c" },
-    { label: "Cele", value: sm.goalsMonthly, color: "#e0a82e" },
+    { icon: Wallet, label: "Wydatki", value: sm.costs },
+    { icon: Gift, label: "Okazje", value: sm.occasionsMonth },
+    { icon: Target, label: "Cele", value: sm.goalsMonthly },
   ];
-  const base = Math.max(sm.incomeTotal, sm.outflow, 1);
-  const tips = buildTips(state, today).filter((t) => t.level !== "ok").slice(0, 3);
-  const upcomingOcc = sm.occStatuses
-    .filter((x) => x.st.date)
-    .sort((a, b) => a.st.days - b.st.days)
-    .slice(0, 4);
+  const base = Math.max(sm.outflow, 1);
+  const scale = profile === "shared" ? 1 : 1 / personCount(state);
+  const columnOf = (kind: OccasionKind) => (kind === "swieta" || kind === "urodziny" ? kind : "okazje");
+  const occasionGroups = (
+    [
+      { id: "swieta", title: "Święta", emoji: "🎄" },
+      { id: "urodziny", title: "Urodziny", emoji: "🎂" },
+      { id: "okazje", title: "Okazje", emoji: "🎁" },
+    ] as const
+  ).map((g) => {
+    const items = state.occasions.filter((o) => columnOf(o.kind) === g.id);
+    const month = items.reduce((a, o) => a + occasionStatus(o, today).monthTarget, 0) * scale;
+    const total = items.reduce((a, o) => a + o.budget, 0) * scale;
+    return { ...g, month, total };
+  });
+  const challenges = buildChallenges(state, today, profile);
+  const challenge = challenges.find((c) => (c.id === "extras-cap" ? c.progress <= 0 : c.progress < c.goal)) ?? challenges[0];
+  const mine = state.incomes.filter((i) => i.personId === profile);
 
   return (
-    <div className="grid gap-5 lg:grid-cols-12">
-      {/* Dochody */}
+    <div className="grid gap-4 lg:grid-cols-12">
       <Card className="lg:col-span-5">
         <SectionTitle
           right={
-            <button
-              onClick={() => setEditInc({ personId: state.persons[0]?.id, name: "Pensja" })}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-moss hover:bg-moss/10"
-            >
+            <button onClick={() => setEditInc({ personId: me?.id ?? state.persons[0]?.id, name: "Pensja" })} className="inline-flex items-center gap-1 text-sm text-moss">
               <Plus size={15} /> Dochód
             </button>
           }
         >
           Dochody
         </SectionTitle>
-        <div className="mb-4 font-display text-4xl font-bold tabular-nums tracking-tight">
-          {zl(sm.incomeTotal)}
-          <span className="ml-1 text-base font-normal text-muted">/ mies. razem</span>
-        </div>
-        <div className="mb-4 flex h-3 overflow-hidden rounded-full bg-line">
-          {state.persons.map((p) => (
-            <div key={p.id} style={{ width: `${sm.incomeTotal ? ((sm.incomeBy[p.id] ?? 0) / sm.incomeTotal) * 100 : 0}%`, background: p.color }} className="transition-all duration-700" />
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          {state.persons.map((p) => (
-            <div key={p.id} className="rounded-xl bg-paper p-3">
-              <div className="mb-1 flex items-center gap-1.5 text-sm font-semibold" style={{ color: p.color }}>
-                <span className="size-2 rounded-full" style={{ background: p.color }} />
-                {p.name}
-              </div>
-              <div className="font-display text-xl font-semibold tabular-nums">{zl(sm.incomeBy[p.id] ?? 0)}</div>
-              <ul className="mt-1.5 space-y-0.5">
-                {state.incomes
-                  .filter((i) => i.personId === p.id)
-                  .map((i) => (
-                    <li key={i.id}>
-                      <button onClick={() => setEditInc(i)} className="flex w-full justify-between rounded px-1 text-xs text-muted hover:bg-line/60 hover:text-ink">
-                        <span>{i.name}</span>
-                        <span className="tabular-nums">{zl(i.amount)}</span>
-                      </button>
-                    </li>
-                  ))}
-                <li>
-                  <button onClick={() => setEditInc({ personId: p.id, name: "" })} className="px-1 text-xs text-moss hover:underline">
-                    + dodaj
-                  </button>
-                </li>
-              </ul>
-            </div>
-          ))}
-        </div>
+        <div className="font-display text-4xl font-bold tabular-nums">{num(sm.incomeTotal)}</div>
+        {profile === "shared" ? (
+          <div className="mt-3 flex h-10 overflow-hidden rounded-full bg-line">
+            {state.persons.map((p) => {
+              const value = sm.incomeBy[p.id] ?? 0;
+              const width = sm.incomeTotal > 0 ? (value / sm.incomeTotal) * 100 : 100 / Math.max(1, state.persons.length);
+              return (
+                <div key={p.id} title={p.name} className="flex h-full items-center justify-center gap-1 overflow-hidden px-2 text-xs font-semibold text-white" style={{ width: `${width}%`, background: p.color, minWidth: value > 0 ? 72 : 0 }}>
+                  <span>{p.emoji}</span>
+                  <span className="tabular-nums">{num(value)}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <ul className="mt-3 space-y-1">
+            {mine.map((i) => (
+              <li key={i.id}>
+                <button onClick={() => setEditInc(i)} className="flex w-full items-baseline justify-between gap-3 text-left hover:text-moss">
+                  <span className="text-lg">{i.name}</span>
+                  <span className="font-display text-2xl font-semibold tabular-nums">{num(i.amount)}</span>
+                </button>
+              </li>
+            ))}
+            {mine.length === 0 && <li className="text-sm text-muted">Dodaj pensję albo inne źródło.</li>}
+          </ul>
+        )}
       </Card>
 
-      {/* Rozdysponowanie */}
       <Card className="lg:col-span-7">
         <SectionTitle>Gdzie idą pieniądze</SectionTitle>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Stat label="Koszty / mies." value={zl(sm.costs)} sub={`w tym własne ${zl(ownTotal)}`} />
-          <Stat label="Okazje teraz" value={zl(sm.occasionsMonth)} sub="do odłożenia w tym mies." />
-          <Stat label="Na cele" value={zl(sm.goalsMonthly)} sub="planowane wpłaty" />
-          <Stat
-            label={sm.free >= 0 ? "Zostaje" : "Brakuje"}
-            value={zl(Math.abs(sm.free))}
-            accent={sm.free >= 0 ? "var(--color-moss)" : "var(--color-clay)"}
-            sub={sm.incomeTotal ? `${Math.round((sm.free / sm.incomeTotal) * 100)}% dochodu` : undefined}
-          />
-        </div>
-        <div className="mt-5 flex h-7 overflow-hidden rounded-lg bg-line">
-          {segments.map((s) => (
+        <div className="font-display text-4xl font-bold tabular-nums">{num(sm.outflow)}</div>
+        <div className="mt-3 flex h-12 overflow-hidden rounded-full bg-line">
+          {segments.map((s, i) => (
             <div
               key={s.label}
-              title={`${s.label}: ${zl(s.value)}`}
-              className="h-full transition-all duration-700"
-              style={{ width: `${(s.value / base) * 100}%`, background: s.color }}
-            />
-          ))}
-          {sm.free > 0 && <div className="h-full" style={{ width: `${(sm.free / base) * 100}%`, background: "repeating-linear-gradient(45deg,#1f6f4a22 0 6px,transparent 6px 12px)" }} />}
-        </div>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-          {segments.map((s) => (
-            <span key={s.label} className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-sm" style={{ background: s.color }} />
-              {s.label} <b className="tabular-nums text-ink">{zl(s.value)}</b>
-            </span>
-          ))}
-          <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-sm border border-moss/40" /> wolne
-          </span>
-        </div>
-        <div className="mt-5 grid gap-2 sm:grid-cols-2">
-          {sm.split.map((x) => (
-            <div key={x.person.id} className="rounded-xl border border-line p-3 text-sm">
-              <div className="font-semibold" style={{ color: x.person.color }}>
-                {x.person.name}
-              </div>
-              <div className="mt-1 flex justify-between text-muted">
-                <span>dokłada do wspólnego ({Math.round(x.ratio * 100)}%)</span>
-                <span className="tabular-nums text-ink">{zl(x.share)}</span>
-              </div>
-              <div className="flex justify-between text-muted">
-                <span>własne wydatki</span>
-                <span className="tabular-nums text-ink">{zl(x.own)}</span>
-              </div>
-              <div className="mt-1 flex justify-between border-t border-line pt-1 font-medium">
-                <span>zostaje na swoje</span>
-                <span className={`tabular-nums ${x.left < 0 ? "text-clay" : "text-moss"}`}>{zl(x.left)}</span>
-              </div>
+              title={s.label}
+              className="flex h-full items-center justify-center gap-1 overflow-hidden px-2 text-xs font-semibold text-white"
+              style={{ width: `${(s.value / base) * 100}%`, background: "var(--color-moss)", opacity: 1 - i * 0.22, minWidth: s.value > 0 ? 88 : 0 }}
+            >
+              <s.icon size={15} />
+              <span className="tabular-nums">{num(s.value)}</span>
             </div>
           ))}
         </div>
+        <div className="mt-3 flex items-baseline justify-between">
+          <span className="text-sm text-muted">zostaje</span>
+          <span className={`font-display text-3xl font-bold tabular-nums ${sm.free < 0 ? "text-clay" : "text-moss"}`}>{num(sm.free)}</span>
+        </div>
       </Card>
 
-      {/* Checklista miesiąca */}
-      <Card className="lg:col-span-7">
+      <Card className="lg:col-span-4">
         <SectionTitle
           right={
-            <button onClick={() => go("kalendarz")} className="inline-flex items-center gap-1 text-sm text-moss hover:underline">
-              Kalendarz <ArrowRight size={14} />
+            <button onClick={() => go("kalendarz")} className="text-muted hover:text-ink" aria-label="Kalendarz">
+              <CalendarDays size={16} />
             </button>
           }
         >
-          Płatności – {MONTHS[view.m]}
+          Miesiąc
         </SectionTitle>
-        <div className="mb-1 flex justify-between text-sm">
-          <span className="text-muted">
-            Opłacone {entries.length - unpaid.length} z {entries.length}
-          </span>
-          <span className="font-semibold tabular-nums">
-            {zl(paid)} / {zl(total)}
-          </span>
-        </div>
-        <Bar value={paid} max={total} height={12} />
-        <div className="mt-3 max-h-80 overflow-y-auto">
-          {unpaid.length === 0 && entries.length > 0 && <p className="py-6 text-center text-sm text-moss">Wszystko opłacone w tym miesiącu 🎉</p>}
-          {unpaid.slice(0, 8).map((e) => (
-            <ChecklistRow key={e.key} e={e} />
-          ))}
-          {unpaid.length > 8 && (
-            <button onClick={() => go("kalendarz")} className="mt-1 w-full text-center text-xs text-muted hover:text-ink">
-              + {unpaid.length - 8} więcej w kalendarzu
-            </button>
-          )}
-        </div>
+        <MiniMonth onOpen={() => go("kalendarz")} />
       </Card>
 
-      {/* Okazje */}
-      <Card className="lg:col-span-5">
+      <Card className="lg:col-span-4">
         <SectionTitle
           right={
-            <button onClick={() => go("okazje")} className="inline-flex items-center gap-1 text-sm text-moss hover:underline">
-              Wszystkie <ArrowRight size={14} />
+            <button onClick={() => go("kalendarz")} className="text-xs text-moss">
+              {unpaid.length} otwarte
             </button>
           }
         >
-          Najbliższe okazje
+          Do zapłaty
+        </SectionTitle>
+        {unpaid.slice(0, 4).map((e) => (
+          <ChecklistRow key={e.key} e={e} compact />
+        ))}
+        {unpaid.length === 0 && <p className="text-sm text-moss">Wszystko odhaczone.</p>}
+      </Card>
+
+      <Card className="lg:col-span-4">
+        <SectionTitle
+          right={
+            <button onClick={() => go("okazje")} className="text-muted" aria-label="Okazje">
+              <Gift size={16} />
+            </button>
+          }
+        >
+          Okazje
         </SectionTitle>
         <ul className="space-y-3">
-          {upcomingOcc.map(({ o, st }) => (
-            <li key={o.id}>
-              <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
-                <span className="truncate">
-                  {o.emoji} <b>{o.name}</b> <span className="text-muted">· {fmtDate(st.date!)} · za {st.days} dni</span>
+          {occasionGroups.map((g) => (
+            <li key={g.id}>
+              <div className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="font-medium">
+                  {g.emoji} {g.title}
                 </span>
-                <span className="shrink-0 tabular-nums text-muted">
-                  {zl(st.saved)} / {zl(o.budget)}
+                <span className="tabular-nums">
+                  <b>{num(g.month)}</b>
+                  <span className="text-xs text-muted"> / {num(g.total)}</span>
                 </span>
               </div>
-              <Bar value={st.saved} max={o.budget} color="var(--color-clay)" height={8} />
-              {st.leftThisMonth > 0 && <div className="mt-0.5 text-[11px] text-clay">w tym miesiącu odłóżcie {zl(st.leftThisMonth)}</div>}
+              <div className="mt-1">
+                <Bar value={g.month} max={Math.max(g.total, 1)} height={6} />
+              </div>
             </li>
           ))}
-          {upcomingOcc.length === 0 && <p className="text-sm text-muted">Brak okazji – dodajcie urodziny i święta.</p>}
         </ul>
       </Card>
 
-      {/* Cele */}
-      <Card className="lg:col-span-5">
+      <Card className="lg:col-span-7">
         <SectionTitle
           right={
-            <button onClick={() => go("cele")} className="inline-flex items-center gap-1 text-sm text-moss hover:underline">
-              Cele <ArrowRight size={14} />
+            <button onClick={() => go("cele")} className="text-muted" aria-label="Cele">
+              <Target size={16} />
             </button>
           }
         >
           Cele
         </SectionTitle>
-        <ul className="space-y-3">
-          {state.goals.map((g) => {
-            const st = goalStatus(g, state.investments, today);
-            return (
-              <li key={g.id}>
-                <div className="mb-1 flex justify-between text-sm">
-                  <span>
-                    {g.emoji} <b>{g.name}</b>
-                  </span>
-                  <span className="tabular-nums text-muted">{Math.round(st.pct * 100)}%</span>
-                </div>
-                <Bar value={st.have} max={g.target} color={g.color} height={8} />
-              </li>
-            );
-          })}
+        <div className="mb-1 text-right text-[11px] font-medium uppercase tracking-wider text-muted">wpłata w tym miesiącu</div>
+        <ul className="space-y-2">
+          {[...state.goals]
+            .sort((a, b) => a.priority - b.priority)
+            .map((g) => {
+              const st = goalStatus(g, state.investments, today);
+              return (
+                <li key={g.id} className="flex items-center gap-3">
+                  <span className="w-6 text-center">{g.emoji}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex justify-between text-sm">
+                      <span className="truncate font-medium">{g.name}</span>
+                      <span className="tabular-nums text-muted">{Math.round(st.pct * 100)}%</span>
+                    </div>
+                    <Bar value={st.have} max={g.target} height={6} />
+                  </div>
+                  <span className="w-16 shrink-0 text-right text-sm font-semibold tabular-nums">{num(g.monthly * scale)}</span>
+                </li>
+              );
+            })}
         </ul>
       </Card>
 
-      {/* Porady */}
-      <Card className="lg:col-span-7">
-        <SectionTitle
-          right={
-            <button onClick={() => go("porady")} className="inline-flex items-center gap-1 text-sm text-moss hover:underline">
-              Wszystkie porady <ArrowRight size={14} />
-            </button>
-          }
-        >
-          Co warto zmienić
-        </SectionTitle>
-        <div className="space-y-2">
-          {tips.map((t) => (
-            <TipCard key={t.id} t={t} />
-          ))}
-          {tips.length === 0 && <p className="text-sm text-moss">Budżet wygląda zdrowo 👌</p>}
-        </div>
+      <Card className="lg:col-span-5">
+        <SectionTitle>Challenge</SectionTitle>
+        {challenge ? (
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{challenge.title}</div>
+              <p className="mt-1 text-sm text-muted">{challenge.detail}</p>
+              <div className="mt-2">
+                <StepBar value={challenge.progress} max={challenge.goal} steps={challenge.goal <= 12 ? challenge.goal : 6} />
+              </div>
+              <div className="mt-1 text-xs tabular-nums text-muted">
+                {num(challenge.progress)} / {num(challenge.goal)}
+              </div>
+            </div>
+            <DoneMark done={challenge.id === "extras-cap" ? challenge.progress > 0 : challenge.progress >= challenge.goal} />
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Na ten miesiąc spokój.</p>
+        )}
       </Card>
 
       {editInc && (
         <EditModal
           title={editInc.id ? "Edytuj dochód" : "Nowy dochód"}
           fields={[
-            { key: "personId", label: "Czyj", type: "select", half: true, options: state.persons.map((p) => ({ value: p.id, label: p.name })) },
-            { key: "name", label: "Źródło", type: "text", half: true, placeholder: "Pensja, premia, zlecenia…" },
-            { key: "amount", label: "Kwota netto / miesiąc (zł)", type: "number" },
+            { key: "personId", label: "Czyj", type: "select", half: true, options: state.persons.map((p) => ({ value: p.id, label: `${p.emoji} ${p.name}` })) },
+            { key: "name", label: "Źródło", type: "text", half: true, placeholder: "Pensja, premia…" },
+            { key: "amount", label: "Kwota / miesiąc (zł)", type: "number" },
           ]}
           initial={editInc}
           onClose={() => setEditInc(null)}

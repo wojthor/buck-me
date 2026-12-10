@@ -11,6 +11,7 @@ import { Settings } from "@/components/Settings";
 import { Tips } from "@/components/Tips";
 import { MONTHS, todayDate } from "@/lib/calc";
 import { StoreProvider, useStore } from "@/lib/store";
+import type { Owner } from "@/lib/types";
 
 const TABS = [
   { id: "pulpit", label: "Pulpit", icon: LayoutDashboard },
@@ -23,7 +24,7 @@ const TABS = [
 ];
 
 function App() {
-  const { ready, view, setView } = useStore();
+  const { ready, view, setView, state, profile, setProfile } = useStore();
   const [tab, setTab] = useState("pulpit");
 
   useEffect(() => {
@@ -47,45 +48,76 @@ function App() {
   };
   const t = todayDate();
   const isNow = view.y === t.getFullYear() && view.m === t.getMonth();
+  const accent = profile === "shared" ? state.jointColor : (state.persons.find((p) => p.id === profile)?.color ?? state.jointColor);
+  const me = state.persons.find((p) => p.id === profile);
 
   return (
-    <div className="mx-auto min-h-screen max-w-7xl px-4 pb-28 sm:px-6 md:pb-12">
+    <div className="mx-auto min-h-screen max-w-7xl px-4 pb-10 sm:px-6" style={{ ["--moss" as string]: accent, ["--color-moss" as string]: accent }}>
       <header className="flex flex-wrap items-center justify-between gap-3 py-5">
-        <div className="flex items-baseline gap-2">
+        <div className="flex items-baseline gap-3">
           <span className="font-display text-3xl font-extrabold tracking-tight">
             buck<span className="text-moss">·</span>me
           </span>
-          <span className="hidden text-sm text-muted sm:inline">wspólny budżet</span>
+          {profile === "shared" ? (
+            <span className="hidden text-sm text-muted sm:inline">wspólny budżet</span>
+          ) : (
+            me && (
+              <span className="font-display text-4xl font-extrabold tracking-tight sm:text-5xl" style={{ color: me.color }}>
+                {me.name}
+              </span>
+            )
+          )}
         </div>
-        <div className="flex items-center gap-1 rounded-full border border-line bg-card p-1">
-          <button onClick={() => shift(-1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Poprzedni miesiąc">
-            <ChevronLeft size={16} />
-          </button>
-          <button onClick={() => setView({ y: t.getFullYear(), m: t.getMonth() })} className="min-w-36 px-2 text-center text-sm font-medium capitalize">
-            {MONTHS[view.m]} {view.y}
-            {!isNow && <span className="ml-1 text-[10px] text-moss">↺</span>}
-          </button>
-          <button onClick={() => shift(1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Następny miesiąc">
-            <ChevronRight size={16} />
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-full border border-line bg-card p-1">
+            <ProfileDot
+              active={profile === "shared"}
+              label="Wspólne"
+              color={state.jointColor}
+              onClick={() => setProfile("shared")}
+              emoji={
+                <span className="flex -space-x-1">
+                  {state.persons.map((p) => (
+                    <span key={p.id} className="text-base leading-none">
+                      {p.emoji}
+                    </span>
+                  ))}
+                </span>
+              }
+            />
+            {state.persons.map((p) => (
+              <ProfileDot key={p.id} active={profile === p.id} label={p.name} color={p.color} onClick={() => setProfile(p.id as Owner)} emoji={<span className="text-lg leading-none">{p.emoji}</span>} />
+            ))}
+          </div>
+          <div className="flex items-center gap-1 rounded-full border border-line bg-card p-1">
+            <button onClick={() => shift(-1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Poprzedni miesiąc">
+              <ChevronLeft size={16} />
+            </button>
+            <button onClick={() => setView({ y: t.getFullYear(), m: t.getMonth() })} className="min-w-36 px-2 text-center text-sm font-medium capitalize">
+              {MONTHS[view.m]} {view.y}
+              {!isNow && <span className="ml-1 text-[10px] text-moss">↺</span>}
+            </button>
+            <button onClick={() => shift(1)} className="rounded-full p-1.5 hover:bg-line" aria-label="Następny miesiąc">
+              <ChevronRight size={16} />
+            </button>
+          </div>
         </div>
       </header>
 
-      <nav className="sticky top-0 z-30 -mx-4 mb-5 hidden border-b border-line bg-paper/90 px-4 backdrop-blur md:block sm:-mx-6 sm:px-6">
-        <div className="flex gap-1">
+      <div className="sticky top-2 z-30 mb-5 flex justify-center">
+        <nav className="flex max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-card/95 p-1.5 shadow-sm backdrop-blur">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => go(id)}
-              className={`relative flex items-center gap-1.5 px-3 py-3 text-sm font-medium transition ${tab === id ? "text-ink" : "text-muted hover:text-ink"}`}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium transition ${tab === id ? "bg-moss text-white" : "text-muted hover:bg-line/70 hover:text-ink"}`}
             >
               <Icon size={16} />
               {label}
-              {tab === id && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-moss" />}
             </button>
           ))}
-        </div>
-      </nav>
+        </nav>
+      </div>
 
       <main className={ready ? "" : "opacity-0"}>
         {tab === "pulpit" && <Overview go={go} />}
@@ -96,19 +128,35 @@ function App() {
         {tab === "porady" && <Tips />}
         {tab === "ustawienia" && <Settings />}
       </main>
-
-      {/* dolny pasek na telefonie */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 backdrop-blur md:hidden">
-        <div className="grid grid-cols-7">
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <button key={id} onClick={() => go(id)} className={`flex flex-col items-center gap-0.5 py-2 text-[10px] ${tab === id ? "text-moss" : "text-muted"}`}>
-              <Icon size={19} />
-              {label}
-            </button>
-          ))}
-        </div>
-      </nav>
     </div>
+  );
+}
+
+function ProfileDot({
+  active,
+  label,
+  color,
+  onClick,
+  emoji,
+}: {
+  active: boolean;
+  label: string;
+  color: string;
+  onClick: () => void;
+  emoji: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      className={`grid h-9 min-w-9 place-items-center rounded-full px-1.5 ring-offset-2 ring-offset-card transition ${active ? "ring-2" : "opacity-70 hover:opacity-100"}`}
+      style={{ background: active ? `${color}22` : "transparent", ["--tw-ring-color" as string]: color, boxShadow: active ? `inset 0 0 0 2px ${color}` : undefined }}
+    >
+      {emoji}
+    </button>
   );
 }
 

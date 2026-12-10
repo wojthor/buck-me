@@ -1,37 +1,43 @@
 "use client";
 
-import { Check } from "lucide-react";
-import { type Entry, isPaid, zl } from "@/lib/calc";
+import { useState } from "react";
+import { type Entry, entryViewAmount, num, payerOf } from "@/lib/calc";
 import { useStore } from "@/lib/store";
+import type { Payer } from "@/lib/types";
+import { DoneMark, PayerPicker } from "./ui";
 
 export function ChecklistRow({ e, compact = false }: { e: Entry; compact?: boolean }) {
-  const { state, viewKey, togglePaid } = useStore();
-  const paid = isPaid(state, viewKey, e.key);
-  const owner = e.ownerId !== "shared" ? state.persons.find((p) => p.id === e.ownerId) : null;
+  const { state, viewKey, setPaid, profile } = useStore();
+  const payer = payerOf(state, viewKey, e.key);
+  const paid = payer !== null;
+  const [open, setOpen] = useState(false);
+  const who = payer && payer !== "shared" ? state.persons.find((p) => p.id === payer) : null;
+  const amount = entryViewAmount(e, profile, state, viewKey);
+
   return (
-    <button
-      onClick={() => togglePaid(e.key)}
-      className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-line/50 ${paid ? "opacity-60" : ""}`}
-    >
-      <span
-        className={`grid size-5 shrink-0 place-items-center rounded-md border-2 transition ${paid ? "border-transparent" : "border-ink/25"}`}
-        style={paid ? { background: e.color } : undefined}
-      >
-        {paid && <Check size={13} strokeWidth={3} className="animate-pop text-white" />}
-      </span>
-      <span className="w-9 shrink-0 text-center text-xs tabular-nums text-muted">{e.day ? `${e.day}.` : "—"}</span>
-      <span className="text-base">{e.emoji}</span>
-      <span className="min-w-0 flex-1">
-        <span className={`block truncate text-sm font-medium ${paid ? "line-through" : ""}`}>{e.name}</span>
-        {!compact && (
-          <span className="flex gap-1.5 text-[11px] text-muted">
-            <span style={{ color: e.color }}>{e.label}</span>
-            {owner && <span style={{ color: owner.color }}>· {owner.name}</span>}
-            {e.kind === "occasion" && <span>· prezenty / wydatki</span>}
-          </span>
-        )}
-      </span>
-      <span className="shrink-0 text-sm font-semibold tabular-nums">{zl(e.amount)}</span>
-    </button>
+    <div className={`rounded-2xl px-1 py-1 ${paid ? "opacity-70" : ""}`}>
+      <div className="flex w-full items-center gap-2 rounded-xl px-1.5 py-1.5 text-left hover:bg-line/50">
+        <button
+          type="button"
+          aria-label={paid ? "Odznacz" : "Odhacz"}
+          onClick={() => setPaid(e.key, paid ? null : "shared")}
+          className="shrink-0"
+        >
+          <DoneMark done={paid} />
+        </button>
+        <button type="button" onClick={() => setOpen((v) => !v)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <span className="text-base leading-none">{e.emoji}</span>
+          <span className={`min-w-0 flex-1 truncate text-sm font-medium ${paid ? "line-through" : ""}`}>{e.name}</span>
+          {e.day ? <span className="text-[11px] tabular-nums text-muted">{e.day}.</span> : compact ? null : <span className="text-[11px] text-muted">bez dnia</span>}
+          {who ? <span className="text-sm leading-none">{who.emoji}</span> : paid ? <span className="text-[11px] text-moss">razem</span> : null}
+          <span className="shrink-0 text-sm font-semibold tabular-nums">{num(amount)}</span>
+        </button>
+      </div>
+      {open && (
+        <div className="px-2 pb-1">
+          <PayerPicker persons={state.persons} value={payer} onChange={(p) => setPaid(e.key, p as Payer | null)} />
+        </div>
+      )}
+    </div>
   );
 }
