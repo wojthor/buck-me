@@ -7,6 +7,7 @@ import { Expenses } from "@/components/Expenses";
 import { Goals } from "@/components/Goals";
 import { Occasions } from "@/components/Occasions";
 import { Overview } from "@/components/Overview";
+import { PersonCard } from "@/components/PersonCard";
 import { Settings } from "@/components/Settings";
 import { Tips } from "@/components/Tips";
 import { MONTHS, todayDate } from "@/lib/calc";
@@ -58,15 +59,7 @@ function App() {
           <span className="font-display text-3xl font-extrabold tracking-tight">
             buck<span className="text-moss">·</span>me
           </span>
-          {profile === "shared" ? (
-            <span className="hidden text-sm text-muted sm:inline">wspólny budżet</span>
-          ) : (
-            me && (
-              <span className="font-display text-4xl font-extrabold tracking-tight sm:text-5xl" style={{ color: me.color }}>
-                {me.name}
-              </span>
-            )
-          )}
+          <span className="hidden text-sm text-muted sm:inline">{me ? "karta osoby" : "wspólny budżet"}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-full border border-line bg-card p-1">
@@ -104,6 +97,12 @@ function App() {
         </div>
       </header>
 
+      {me ? (
+        <main className={ready ? "" : "opacity-0"}>
+          <PersonCard person={me} />
+        </main>
+      ) : (
+        <>
       <div className="sticky top-2 z-30 mb-5 flex justify-center">
         <nav className="flex max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-card/95 p-1.5 shadow-sm backdrop-blur">
           {TABS.map(({ id, label, icon: Icon }) => (
@@ -128,6 +127,8 @@ function App() {
         {tab === "porady" && <Tips />}
         {tab === "ustawienia" && <Settings />}
       </main>
+        </>
+      )}
     </div>
   );
 }
